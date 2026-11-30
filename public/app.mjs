@@ -21,7 +21,7 @@ $('toggleBalances').onclick=()=>{balancesVisible=!balancesVisible;renderBalances
 $('themeButton').onclick=()=>$('themeDialog').showModal();
 document.querySelectorAll('[data-theme-choice]').forEach(button=>button.onclick=()=>applyAppearance(button.dataset.themeChoice,document.documentElement.dataset.mode));document.querySelectorAll('[data-mode-choice]').forEach(button=>button.onclick=()=>applyAppearance(document.documentElement.dataset.theme,button.dataset.modeChoice));
 window.addEventListener('pageshow',()=>{balancesVisible=false;renderBalances()});
-const labels={receivables:'Receivables',payables:'Payables',stock:'Stock report'};
+const labels={receivables:'Receivables',payables:'Payables',stock:'Stock report',payments:'Payment history'};
 function setShareProgress(percent,title,message){
  const panel=$('shareProgress');if(!panel)return;
  panel.hidden=false;$('shareProgressTitle').textContent=title;$('shareProgressMessage').textContent=message;
@@ -31,7 +31,16 @@ function hideShareProgress(){const panel=$('shareProgress');if(panel)panel.hidde
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';$('notice').hidden=!text}
 function noticeError(e){notice(e.message||String(e),true)}
 function filteredRows(){if(!report)return [];const q=$('search').value.trim().toLowerCase(),f=$('filter').value,company=$('company').value,min=Number($('minimum').value)||0,field=$('sort').value,dir=$('order').value==='asc'?1:-1;
- return report[tab].filter(r=>{
+ const payments=tab==='payments';
+ const direction=$('paymentDirection').value,method=$('paymentMode').value;
+ const from=$('paymentFrom').value.replaceAll('-',''),to=$('paymentTo').value.replaceAll('-','');
+ return (report[tab]||[]).filter(r=>{
+  if(payments){
+   if(direction&&r.type!==direction||method&&!r.modes.includes(method))return false;
+   if(from&&r.date<from||to&&r.date>to)return false;
+   const searchText=[r.name,r.code,r.voucher,r.bank,r.reference,r.note].join(' ').toLowerCase();
+   return (!q||searchText.includes(q))&&r.name.toUpperCase().startsWith($('alphabet').value);
+  }
   const value=tab==='stock'?r.packs:r.balance;
   if($('alphabet').value&&!r.name.trim().toUpperCase().startsWith($('alphabet').value))return false;
   if(q&&![r.name,r.code,r.phone,r.company].filter(Boolean).join(' ').toLowerCase().includes(q))return false;
@@ -39,35 +48,75 @@ function filteredRows(){if(!report)return [];const q=$('search').value.trim().to
   if(f==='positive'&&!(value>0)||f==='negative'&&!(value<0)||f==='zero'&&value!==0)return false;
   if(f==='review'&&!(tab==='stock'?(r.movementDiff!==null&&r.movementDiff!==0)||r.packs===null||(r.packs>0&&r.cost<=0):r.difference!==null&&r.difference!==0))return false;
   if(tab!=='stock'&&Math.abs(value)<min)return false;return true;
- }).sort((a,b)=>{const av=a[field],bv=b[field];if(av===null)return bv===null?0:1;if(bv===null)return -1;return dir*(typeof av==='number'&&typeof bv==='number'?av-bv:String(av??'').localeCompare(String(bv??''),undefined,{numeric:true}));});
+ }).sort((a,b)=>{const av=payments&&field==='amount'?paymentAmount(a):a[field],bv=payments&&field==='amount'?paymentAmount(b):b[field];if(av===null)return bv===null?0:1;if(bv===null)return -1;return dir*(typeof av==='number'&&typeof bv==='number'?av-bv:String(av??'').localeCompare(String(bv??''),undefined,{numeric:true}));});
 }
-function isNumberColumn(index){return tab==='stock'?index>=2:index===2||index===3}
-function columns(){return tab==='stock'?['Item','Company','Packs','Units / pack','Avg cost / pack','Trade / pack','Stored disc. %','Cost value']:['Code',tab==='payables'?'Supplier':'Customer','Stored balance (Rs)','Invoice total (Rs)','Last invoice','Check'];}
-function cells(r,interactive=true){const name=interactive?`<button class="name-button" data-code="${esc(r.code)}">${esc(r.name)}</button>`:esc(r.name);
+function isNumberColumn(index){return tab==='payments'?index===4:tab==='stock'?index>=2:index===2||index===3}
+function columns(){return tab==='payments'?['Date','Supplier / customer','Transaction','Payment mode',$('paymentMode').value?'Amount in mode (Rs)':'Amount (Rs)','Voucher','Description']:tab==='stock'?['Item','Company','Packs','Units / pack','Avg cost / pack','Trade / pack','Stored disc. %','Cost value']:['Code',tab==='payables'?'Supplier':'Customer','Stored balance (Rs)','Invoice total (Rs)','Last invoice','Check'];}
+function paymentDirection(r){return r.type==='supplier'?'Supplier payment':'Customer receipt'}
+function paymentAmount(r){
+ const mode=$('paymentMode').value;
+ if(!mode)return r.amount;
+ return (r.cashMode===mode?r.cash:0)+(r.bankMode===mode?r.bankAmount:0);
+}
+function paymentCells(r){
+ const split=r.cash&&r.bankAmount?`<span class="subtext">Cash field: ${money(r.cash)} · Bank field: ${money(r.bankAmount)}</span>`:'';
+ const bankDetails=[r.bank,r.reference&&((r.bankMode==='Cheque'?'Cheque no. ':'Ref. ')+r.reference),r.bankDate&&((r.bankMode==='Cheque'?'Cheque date ':'Bank date ')+date(r.bankDate))].filter(Boolean).join(' · ');
+ return [date(r.date),`<strong>${esc(r.name)}</strong><span class="subtext">${esc(r.code)}</span>`,
+  paymentDirection(r)+(r.adjustment?'<span class="subtext">Negative entry / adjustment</span>':''),
+  esc(r.modes.join(' + '))+`<span class="subtext">${esc(bankDetails)}</span>`,
+  `<strong>${fmt(paymentAmount(r))}</strong>`+split,esc(r.voucher)||'—',esc(r.note)||'—'];
+}
+function cells(r,interactive=true){if(tab==='payments')return paymentCells(r);const name=interactive?`<button class="name-button" data-code="${esc(r.code)}">${esc(r.name)}</button>`:esc(r.name);
  if(tab==='stock')return [`${name}<span class="subtext">${esc(r.code)} · ${esc(r.packing)}</span>`,esc(r.company),fmt(r.packs),fmt(r.packSize,0),fmt(r.cost),fmt(r.trade),fmt(r.discount),fmt(r.value)];
  const badge=r.difference===null?'<span class="badge">Unavailable</span>':r.difference!==0?'<span class="badge review">Review</span>':'<span class="badge">Matched</span>';
  return [esc(r.code),`${name}${r.phone?`<span class="subtext">${esc(r.phone)}</span>`:''}`,`<strong${r.balance<0?' class="negative"':''}>${fmt(r.balance)}</strong>`,`<strong>${fmt(r.invoiceTotal)}</strong><span class="subtext">${r.invoices?.length||0} unpaid invoice${(r.invoices?.length||0)===1?'':'s'}</span>`,date(r.lastDate),badge];
 }
 function tableHTML(rows,interactive=true){const c=columns();return `<thead><tr>${c.map((h,i)=>`<th class="${isNumberColumn(i)?'number':''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cells(r,interactive).map((v,i)=>`<td class="${isNumberColumn(i)?'number':''}">${v}</td>`).join('')}</tr>`).join('')}</tbody>`}
 function render(){
- $('reportTitle').textContent=labels[tab];$('reportEyebrow').textContent=tab==='stock'?'INVENTORY':tab==='payables'?'SUPPLIER ACCOUNTS':'CUSTOMER ACCOUNTS';
+ $('reportTitle').textContent=labels[tab];$('reportEyebrow').textContent=tab==='payments'?'TRANSACTIONS':tab==='stock'?'INVENTORY':tab==='payables'?'SUPPLIER ACCOUNTS':'CUSTOMER ACCOUNTS';
  document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('active',b.dataset.tab===tab);b.setAttribute('aria-pressed',String(b.dataset.tab===tab))});
  if(!report)return;
  filtered=filteredRows();const pages=Math.max(1,Math.ceil(filtered.length/perPage));page=Math.min(page,pages);
- $('resultCount').textContent=`${filtered.length.toLocaleString()} of ${report[tab].length.toLocaleString()} ${tab==='stock'?'items':'accounts'}`;
- const total=filtered.reduce((a,r)=>a+(tab==='stock'?r.value||0:r.balance),0);$('filteredTotal').textContent=`Filtered ${tab==='stock'?'cost value':'stored balance'}: ${money(total)}`;
- $('reportNote').textContent=tab==='stock'?'Packs = stock units ÷ units per pack. Value uses stored average cost; not discounted again. Tap an item for purchase/sale discounts and raw fields.':`Stored ${tab==='payables'?'supplier':'customer'} balance is the POS ledger amount. Invoice total is the sum of that account’s unpaid invoice rows. “Review” means the figures differ; it does not change the stored balance.`;
+ const payments=tab==='payments';
+ const paymentWindow=report.paymentWindow;
+ $('resultCount').textContent=`${filtered.length.toLocaleString()} of ${(report[tab]?.length||0).toLocaleString()} ${payments?'vouchers':tab==='stock'?'items':'accounts'}`;
+ if(payments){
+  const supplier=filtered.reduce((total,r)=>total+(r.type==='supplier'?paymentAmount(r):0),0);
+  const customer=filtered.reduce((total,r)=>total+(r.type==='customer'?paymentAmount(r):0),0);
+  $('filteredTotal').textContent=filtered.length?`Net supplier payments: ${money(supplier)} · Net customer receipts: ${money(customer)}`:'';
+  $('reportNote').textContent=paymentWindow?.to?`Six-month window: ${date(paymentWindow.from)} to ${date(paymentWindow.to)}. Exact modes use the voucher's recorded details. Negative entries reduce the totals.`:'';
+ }else{
+  const total=filtered.reduce((a,r)=>a+(tab==='stock'?r.value||0:r.balance),0);
+  $('filteredTotal').textContent=`Filtered ${tab==='stock'?'cost value':'stored balance'}: ${money(total)}`;
+  $('reportNote').textContent=tab==='stock'?'Packs = stock units ÷ units per pack. Value uses stored average cost; not discounted again. Tap an item for purchase/sale discounts and raw fields.':`Stored ${tab==='payables'?'supplier':'customer'} balance is the POS ledger amount. Invoice total is the sum of that account’s unpaid invoice rows. “Review” means the figures differ; it does not change the stored balance.`;
+ }
  $('empty').hidden=filtered.length>0;$('tableWrap').hidden=!filtered.length;$('pagination').hidden=!filtered.length;
- if(!filtered.length)$('empty').innerHTML='<h3>No matching records</h3><p>Try another search or change the filters.</p>';
+ if(!filtered.length){
+  if(payments&&!Object.hasOwn(report,'payments'))$('empty').innerHTML='<h3>Import your backup again</h3><p>Reimport the original ZIP to add payment history to the saved reports.</p>';
+  else if(payments&&!paymentWindow)$('empty').innerHTML='<h3>Payment history unavailable</h3><p>This backup does not include the payment and receipt register.</p>';
+  else $('empty').innerHTML='<h3>No matching records</h3><p>Try another search or change the filters.</p>';
+ }
  const html=tableHTML(filtered.slice((page-1)*perPage,page*perPage));const temp=document.createElement('table');temp.innerHTML=html;$('tableHead').innerHTML=temp.tHead.innerHTML;$('tableBody').innerHTML=temp.tBodies[0].innerHTML;
  $('pageLabel').textContent=`Page ${page} of ${pages}`;$('prev').disabled=page<=1;$('next').disabled=page>=pages;
  $('exportButton').disabled=!filtered.length;$('printButton').disabled=!filtered.length;
 }
-function changeTab(next){if(!Object.keys(labels).includes(next))throw Error('Unknown report');tab=next;page=1;$('search').value='';$('alphabet').value='';$('minimum').value='';$('company').value='';$('companyLabel').hidden=tab!=='stock';$('minimumLabel').hidden=tab==='stock';
- $('search').placeholder=tab==='stock'?'Medicine name, code or company':`${tab==='payables'?'Supplier':'Customer'} name, code or phone`;
+function resetPaymentDates(){
+ for(const [id,key] of [['paymentFrom','from'],['paymentTo','to']]){
+  const input=$(id);
+  input.min=report?.paymentWindow?.from?.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')||'';
+  input.max=report?.paymentWindow?.to?.replace(/^(\d{4})(\d{2})(\d{2})$/,'$1-$2-$3')||'';
+  input.value=key==='from'?input.min:input.max;
+ }
+}
+function changeTab(next){if(!Object.keys(labels).includes(next))throw Error('Unknown report');tab=next;page=1;$('search').value='';$('alphabet').value='';$('minimum').value='';$('company').value='';$('companyLabel').hidden=tab!=='stock';const payments=tab==='payments';
+ $('minimumLabel').hidden=tab==='stock'||payments;
+ $('filterLabel').hidden=payments;
+ for(const id of ['paymentDirection','paymentMode','paymentFrom','paymentTo'])$(id+'Label').hidden=!payments;
+ $('paymentDirection').value='';$('paymentMode').value='';resetPaymentDates();
+ $('search').placeholder=payments?'Party, code, voucher or description':tab==='stock'?'Medicine name, code or company':`${tab==='payables'?'Supplier':'Customer'} name, code or phone`;
  $('filter').innerHTML=tab==='stock'?'<option value="positive">In stock only</option><option value="all">All items</option><option value="zero">Out of stock</option><option value="negative">Negative stock</option><option value="review">Needs review</option>':'<option value="positive">Outstanding only</option><option value="all">All accounts</option><option value="negative">'+(tab==='payables'?'Advances only':'Credits only')+'</option><option value="zero">Zero balances</option><option value="review">Needs review</option>';
- $('sort').innerHTML=tab==='stock'?'<option value="value">Cost value</option><option value="packs">Quantity (packs)</option><option value="name">Item name (alphabetical)</option><option value="company">Company</option><option value="trade">Trade price</option><option value="discount">Stored discount</option>':'<option value="balance">Balance amount</option><option value="name">Name (alphabetical)</option><option value="code">Account code</option><option value="lastDate">Last invoice date</option>';$('order').value='desc';render();}
-function setReport(next,source){report=next;page=1;const s=report.summary;
+ $('sort').innerHTML=payments?'<option value="date">Payment date</option><option value="name">Party name</option><option value="amount">Amount</option>':tab==='stock'?'<option value="value">Cost value</option><option value="packs">Quantity (packs)</option><option value="name">Item name (alphabetical)</option><option value="company">Company</option><option value="trade">Trade price</option><option value="discount">Stored discount</option>':'<option value="balance">Balance amount</option><option value="name">Name (alphabetical)</option><option value="code">Account code</option><option value="lastDate">Last invoice date</option>';$('order').value='desc';updateOrderLabels();render();}
+function setReport(next,source){report=next;page=1;resetPaymentDates();const s=report.summary;
  renderBalances();
  $('backupMeta').textContent=`${report.filename} · Latest transaction ${date(report.asOf)}`;
  $('company').innerHTML='<option value="">All companies</option>'+[...new Set(report.stock.map(r=>r.company))].sort().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -81,8 +130,8 @@ async function importFile(file,shared=false){
  busy=true;$('clearButton').disabled=true;$('importButton').disabled=true;notice('Reading your backup…');
  let worker;try{worker=new Worker('/worker.mjs',{type:'module'});const buffer=await file.arrayBuffer();const next=await new Promise((resolve,reject)=>{let stages=0;worker.onmessage=({data})=>{if(data.progress){stages++;if(shared)setShareProgress(Math.min(93,42+stages*6),'Analysing backup',data.progress);else notice(data.progress)}if(data.error)reject(Error(data.error));if(data.report)resolve(data.report)};worker.onerror=()=>reject(Error('The backup reader could not start. Reload the app and try again.'));worker.postMessage({buffer,filename:file.name},[buffer])});
   let saved=true;try{await saveReport(next);try{localStorage.removeItem('pos-business-cleared')}catch{};navigator.storage?.persist?.().catch(()=>{})}catch{saved=false}
-  setReport(next,saved?'Latest import saved on this device.':'Loaded for this session only; device storage is unavailable.');notice(saved?'Backup imported. All three reports have been refreshed.':'Reports are ready, but this browser could not save them. Keep the ZIP to import again.',!saved);
-  if(shared){setShareProgress(100,'Backup added','Your receivables, payables and stock reports are ready.');setTimeout(hideShareProgress,850)}
+  setReport(next,saved?'Latest import saved on this device.':'Loaded for this session only; device storage is unavailable.');notice(saved?'Backup imported. Reports have been refreshed.':'Reports are ready, but this browser could not save them. Keep the ZIP to import again.',!saved);
+  if(shared){setShareProgress(100,'Backup added','Your backup reports are ready.');setTimeout(hideShareProgress,850)}
  }catch(e){if(shared){setShareProgress(0,'Could not add backup',e.message||'Please try sharing the ZIP file again.');$('shareProgressBar').classList.add('error')}noticeError(e)}finally{worker?.terminate();busy=false;$('clearButton').disabled=!report;$('importButton').disabled=false;$('fileInput').value=''}
 }
 function showDetails(code){
@@ -97,9 +146,12 @@ function showDetails(code){
  $('detailBody').innerHTML=accountSection+invoiceSection+'';$('detailDialog').showModal();
 }
 function csvCell(v){let s=String(v??'');if(/^[=+@\-\t\r]/.test(s)&&typeof v!=='number')s="'"+s;return '"'+s.replaceAll('"','""')+'"'}
-function exportCSV(){let headers,rows;if(tab==='stock'){headers=['Code','Item','Company','Packing','Packs','Stock units','Units per pack','Average cost','Trade price','Retail price','Stored discount LDISC','FDISC','Latest purchase discount','Latest sale discount','Cost value','Movement difference'];rows=filtered.map(r=>[r.code,r.name,r.company,r.packing,r.packs,r.units,r.packSize,r.cost,r.trade,r.retail,r.discount,r.fixedDiscount,r.purchaseDiscount,r.saleDiscount,r.value,r.movementDiff])}else{headers=['Code','Name','Stored balance Rs','Invoice total Rs','Unpaid invoice count','Phone','Address','Last invoice','Invoice calculation','Difference'];rows=filtered.map(r=>[r.code,r.name,r.balance,r.invoiceTotal,r.invoices?.length||0,r.phone,r.address,date(r.lastDate),r.calculated,r.difference])}const blob=new Blob(['\ufeff'+[headers,...rows].map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Nexus_Pulse_${tab}_${report.asOf}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+function exportCSV(){let headers,rows;if(tab==='payments'){
+ headers=['Date','Account code','Party','Transaction','Payment modes','Selected mode','Amount in selection (Rs)','Voucher total (Rs)','Cash field (Rs)','Bank field (Rs)','Voucher','Bank','Reference','Bank date','Description','Negative entry'];
+ rows=filtered.map(r=>[date(r.date),r.code,r.name,paymentDirection(r),r.modes.join(' + '),$('paymentMode').value,paymentAmount(r),r.amount,r.cash,r.bankAmount,r.voucher,r.bank,r.reference,r.bankDate?date(r.bankDate):'',r.note,r.adjustment?'Yes':'']);
+ }else if(tab==='stock'){headers=['Code','Item','Company','Packing','Packs','Stock units','Units per pack','Average cost','Trade price','Retail price','Stored discount LDISC','FDISC','Latest purchase discount','Latest sale discount','Cost value','Movement difference'];rows=filtered.map(r=>[r.code,r.name,r.company,r.packing,r.packs,r.units,r.packSize,r.cost,r.trade,r.retail,r.discount,r.fixedDiscount,r.purchaseDiscount,r.saleDiscount,r.value,r.movementDiff])}else{headers=['Code','Name','Stored balance Rs','Invoice total Rs','Unpaid invoice count','Phone','Address','Last invoice','Invoice calculation','Difference'];rows=filtered.map(r=>[r.code,r.name,r.balance,r.invoiceTotal,r.invoices?.length||0,r.phone,r.address,date(r.lastDate),r.calculated,r.difference])}const blob=new Blob(['\ufeff'+[headers,...rows].map(r=>r.map(csvCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`Nexus_Pulse_${tab}_${report.asOf}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
 function printReport(){$('printArea').innerHTML=`<h1>Nexus Pulse · ${labels[tab]}</h1><p>${esc(report.filename)} · Latest transaction ${date(report.asOf)} · ${filtered.length} filtered records</p><p>${esc($('filteredTotal').textContent)}</p><p>${esc($('reportNote').textContent)}</p><table>${tableHTML(filtered,false)}</table>`;window.print()}
-$('importButton').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>importFile(e.target.files[0]);document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>changeTab(b.dataset.tab));for(const id of ['search','filter','sort','order','company','minimum','alphabet'])$(id).addEventListener(id==='search'||id==='minimum'?'input':'change',()=>{page=1;render()});$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};$('tableBody').onclick=e=>{const b=e.target.closest('[data-code]');if(b)showDetails(b.dataset.code)};$('exportButton').onclick=exportCSV;$('printButton').onclick=printReport;$('helpButton').onclick=()=>$('helpDialog').showModal();document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());$('clearButton').onclick=async()=>{
+$('importButton').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>importFile(e.target.files[0]);document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>changeTab(b.dataset.tab));for(const id of ['search','filter','sort','order','company','minimum','alphabet','paymentDirection','paymentMode','paymentFrom','paymentTo'])$(id).addEventListener(id==='search'||id==='minimum'?'input':'change',()=>{page=1;render()});$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};$('tableBody').onclick=e=>{const b=e.target.closest('[data-code]');if(b)showDetails(b.dataset.code)};$('exportButton').onclick=exportCSV;$('printButton').onclick=printReport;$('helpButton').onclick=()=>$('helpDialog').showModal();document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('dialog').close());$('clearButton').onclick=async()=>{
  if(busy||!report)return;
  if(!confirm('Clear all imported data? Receivables, payables, stock and the saved backup will be removed from this browser. Your original ZIP file stays unchanged.'))return;
  busy=true;$('clearButton').disabled=true;$('importButton').disabled=true;
@@ -162,7 +214,7 @@ if (ctx?.registerTool) {
   inputSchema: {type:'object',properties:{report:{type:'string',enum:['receivables','payables','stock']},search:{type:'string'},order:{type:'string',enum:['asc','desc']}},required:['report'],additionalProperties:false},
   annotations: {readOnlyHint:false,untrustedContentHint:true},
   execute(input) {
-   if (!input || !Object.keys(labels).includes(input.report) || (input.search!==undefined && typeof input.search!=='string') || (input.order!==undefined && !['asc','desc'].includes(input.order))) throw Error('Invalid report filter');
+   if (!input || !tool.inputSchema.properties.report.enum.includes(input.report) || (input.search!==undefined && typeof input.search!=='string') || (input.order!==undefined && !['asc','desc'].includes(input.order))) throw Error('Invalid report filter');
    if (!report) throw Error('Import a backup first');
    changeTab(input.report);
    if(input.search!==undefined) $('search').value=input.search;
@@ -175,7 +227,7 @@ if (ctx?.registerTool) {
 }
 
 function sortByName(order){$('sort').value='name';$('order').value=order;page=1;updateOrderLabels();render()}
-function updateOrderLabels(){const alpha=['name','company','code'].includes($('sort').value);$('order').options[0].textContent=alpha?'Z–A':'Highest first';$('order').options[1].textContent=alpha?'A–Z':'Lowest first'}
+function updateOrderLabels(){const field=$('sort').value,alpha=['name','company','code'].includes(field);$('order').options[0].textContent=alpha?'Z–A':field==='date'?'Newest first':'Highest first';$('order').options[1].textContent=alpha?'A–Z':field==='date'?'Oldest first':'Lowest first'}
 $('nameAsc').onclick=()=>sortByName('asc');$('nameDesc').onclick=()=>sortByName('desc');
 $('sort').addEventListener('change',()=>{if($('sort').value==='name')$('order').value='asc';updateOrderLabels();page=1;render()});
 updateOrderLabels();
