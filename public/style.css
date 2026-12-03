@@ -72,3 +72,28 @@ button.clear-data{color:#a33530;border-color:#dbaaa5;background:#fff6f5;min-heig
  .payment-table td:nth-child(4){grid-column:1 / -1}
  .payment-table td:nth-child(6),.payment-table td:nth-child(7){display:none}
 }
+
+.dashboard{margin:0 0 24px;padding:clamp(16px,3vw,32px);border:1px solid #d9e4eb;border-radius:16px;background:#fff}
+.dashboard h1{margin:0;font-size:clamp(1.65rem,3vw,2.4rem);line-height:1.15;color:inherit;letter-spacing:-.035em}
+.dashboard h2{margin:0;font-size:1.12rem;color:inherit}
+.dashboard p{margin:7px 0 0;overflow-wrap:anywhere}
+.dashboard-heading,.dashboard-summary-heading,.dashboard-activity-heading{display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+.dashboard-summary-heading{margin:26px 0 12px}
+.dashboard-import{margin:0}
+.dashboard-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.dashboard .dashboard-card{display:flex;flex-direction:column;align-items:flex-start;min-width:0;min-height:115px;gap:8px;text-align:left;padding:14px;border-radius:12px}
+.dashboard .dashboard-card strong{font-size:clamp(1rem,2.15vw,1.52rem);line-height:1.15;letter-spacing:-.025em;overflow-wrap:anywhere}
+.dashboard .dashboard-card small{margin-top:auto;font-size:.76rem;font-weight:600}
+.dashboard .dashboard-payment-card{background:#e8f6f3;border-color:#70b7ad;color:#153d3e}
+.dashboard-activity{margin-top:22px;border-top:1px solid #8499a65c;padding-top:17px}
+.dashboard-recent{list-style:none;margin:10px 0 0;padding:0}
+.dashboard-recent li+li{border-top:1px solid #8499a65c}
+.dashboard-recent button{display:flex;width:100%;justify-content:space-between;gap:12px;text-align:left;border:0;background:transparent;padding:10px 3px;border-radius:6px;overflow-wrap:anywhere}
+.dashboard-recent button:hover{background:#5c8e9d15}
+.dashboard-recent button span:last-child{text-align:right}
+.dashboard-recent small{display:block;font-weight:400}
+#reportPanel{scroll-margin-top:80px}
+:root[data-mode="night"] .dashboard{background:#111f30;border-color:#354d64;color:#e4edf5}
+:root[data-mode="night"] .dashboard-payment-card{background:#153739;color:#cef4ec;border-color:#51978f}
+@media(max-width:850px){.dashboard-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.dashboard .dashboard-card{padding:10px;min-height:102px}.dashboard-cards{gap:8px}.dashboard-summary-heading{margin-top:20px}}
