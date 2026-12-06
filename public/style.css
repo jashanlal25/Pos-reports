@@ -119,3 +119,13 @@ button.clear-data{color:#a33530;border-color:#dbaaa5;background:#fff6f5;min-heig
  #paymentAccountMatches{padding-inline:15px}
  .detail-footer button{width:100%}
 }
+
+.invoice-items{display:grid;gap:10px}
+.invoice-item{border:1px solid #8195a166;border-radius:8px;padding:12px;min-width:0}
+.invoice-item-title{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;overflow-wrap:anywhere}
+#detailDialog .invoice-item-title h3{margin:0;font-size:1rem;line-height:1.35}
+.invoice-item-title>span{text-align:right}
+.invoice-item-title small{display:block;font-size:.75rem;font-weight:400}
+.invoice-item dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(94px,100%),1fr));gap:8px;margin:10px 0 0}
+.invoice-item dt{font-size:.75rem}
+.invoice-item dd{margin:1px 0 0;font-weight:600;overflow-wrap:anywhere}
