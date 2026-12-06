@@ -97,3 +97,5 @@ button.clear-data{color:#a33530;border-color:#dbaaa5;background:#fff6f5;min-heig
 :root[data-mode="night"] .dashboard-payment-card{background:#153739;color:#cef4ec;border-color:#51978f}
 @media(max-width:850px){.dashboard-cards{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.dashboard .dashboard-card{padding:10px;min-height:102px}.dashboard-cards{gap:8px}.dashboard-summary-heading{margin-top:20px}}
+
+.dashboard-import #notice{align-self:stretch;margin:0;overflow-wrap:anywhere}
