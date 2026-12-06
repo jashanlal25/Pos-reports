@@ -1,5 +1,5 @@
 const decoder = new TextDecoder('windows-1252');
-const wanted = new Set(['MAST.DBF','ITEM.DBF','OPSRB.DBF','SAL1.DBF','COPEN.DBF','PUR1.DBF','SOPEN.DBF','SAL2.DBF','PUR2.DBF']);
+const wanted = new Set(['MAST.DBF','ITEM.DBF','OPSRB.DBF','SAL1.DBF','COPEN.DBF','PUR1.DBF','SOPEN.DBF','SAL2.DBF','PUR2.DBF','PAYRCPT.DBF']);
 const round = x => Math.round((x + Number.EPSILON) * 100) / 100;
 const num = x => Number(x || 0);
 const sum = (rows,fn) => round(rows.reduce((a,r)=>a+fn(r),0));
@@ -46,11 +46,95 @@ export function parseDBF(bytes,name='DBF'){
  for(let p=32;p<header-1;p+=32){if(bytes[p]===13)break;if(p+32>header)throw Error(name+': malformed field.');const field=decoder.decode(bytes.subarray(p,p+11)).split('\0')[0],type=String.fromCharCode(bytes[p+11]),size=bytes[p+16];fields.push({field,type,size,offset:width});width+=size}
  if(width!==length)throw Error(name+': unsupported record layout.');
  const rows=[];let deleted=0;
+ // Find the payment window before decoding and retaining full vouchers.
+ let paymentWindow=null;
+ const readField=(p,f)=>decoder.decode(bytes.subarray(p+f.offset,p+f.offset+f.size)).replace(/\0/g,'').trim();
+ if(name==='PAYRCPT.DBF'){
+  const dateField=fields.find(f=>f.field==='DATE'),modeField=fields.find(f=>f.field==='MODE');
+  if(!dateField||!modeField)throw Error('PAYRCPT.DBF is missing its date or transaction type field.');
+  let latest='';
+  for(let i=0;i<n;i++){
+   const p=header+i*length;
+   if(bytes[p]!==32||!['P','R'].includes(readField(p,modeField)))continue;
+   const day=readField(p,dateField);
+   if(validDBFDate(day)&&day>latest)latest=day;
+  }
+  paymentWindow={from:latest?sixMonthsBefore(latest):'',to:latest,dateField,modeField};
+ }
  for(let i=0;i<n;i++){
   const p=header+i*length;if(bytes[p]===42){deleted++;continue}if(bytes[p]!==32)throw Error(name+': invalid record marker.');
-  const row={};for(const f of fields){let value=decoder.decode(bytes.subarray(p+f.offset,p+f.offset+f.size)).replace(/\0/g,'').trim();if(f.type==='N'||f.type==='F'){if(value&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value))throw Error(name+': invalid number in '+f.field);value=Number(value||0)}else if(!['C','D','L','M'].includes(f.type))throw Error(name+': unsupported field type '+f.type);row[f.field]=value}rows.push(row)
+  if(paymentWindow){
+   const day=readField(p,paymentWindow.dateField);
+   if(!validDBFDate(day)||day<paymentWindow.from||day>paymentWindow.to||!['P','R'].includes(readField(p,paymentWindow.modeField)))continue;
+  }
+  const row={};for(const f of fields){let value=readField(p,f);if(f.type==='N'||f.type==='F'){if(value&&!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value))throw Error(name+': invalid number in '+f.field);value=Number(value||0)}else if(!['C','D','L','M'].includes(f.type))throw Error(name+': unsupported field type '+f.type);row[f.field]=value}rows.push(row)
  }
- return {rows,fields:fields.map(f=>f.field),deleted,headerDate:`${1900+bytes[1]}-${String(bytes[2]).padStart(2,'0')}-${String(bytes[3]).padStart(2,'0')}`};
+ return {rows,paymentWindow:paymentWindow&&{from:paymentWindow.from,to:paymentWindow.to},recordCount:n-deleted,fields:fields.map(f=>f.field),deleted,headerDate:`${1900+bytes[1]}-${String(bytes[2]).padStart(2,'0')}-${String(bytes[3]).padStart(2,'0')}`};
+}
+function validDBFDate(day){
+ if(!/^\d{8}$/.test(day))return false;
+ const iso=day.slice(0,4)+'-'+day.slice(4,6)+'-'+day.slice(6);
+ const value=new Date(iso+'T00:00:00Z');
+ return Number.isFinite(value.getTime())&&value.toISOString().slice(0,10)===iso;
+}
+function sixMonthsBefore(day){
+ const year=Number(day.slice(0,4)),month=Number(day.slice(4,6));
+ const target=new Date(Date.UTC(year,month-7,1));
+ const lastDay=new Date(Date.UTC(year,month-6,0)).getUTCDate();
+ target.setUTCDate(Math.min(Number(day.slice(6)),lastDay));
+ return target.toISOString().slice(0,10).replaceAll('-','');
+}
+function paymentHistory(tables,master){
+ const file='PAYRCPT.DBF',source=tables[file];
+ if(!source)return {payments:[],paymentWindow:null};
+ requireFields(tables,file,['MODE','CODE','DATE','CASH','CQAMT','VNO']);
+ const names=new Map(master.map(r=>[r.MODE+':'+r.CODE,r.NAME]));
+ const payments=[];
+ for(const r of source.rows){
+  const cash=num(r.CASH),bankAmount=num(r.CQAMT);
+  if(!cash&&!bankAmount)continue;
+  const type=r.MODE==='P'?'supplier':'customer';
+  const name=names.get((type==='supplier'?'S:':'C:')+r.CODE)||'Account '+r.CODE;
+  const note=r.DETAIL||'',reference=String(r.CQNO||'');
+  const methodText=note+' '+reference;
+  const online=/\b(?:on[ -]?line|transfer|ibft|raast|easypaisa|jazzcash)\b/i.test(methodText);
+  const cheque=/\b(?:cheque|check|chq)\b/i.test(methodText);
+  // The bank amount field stores both cheques and transfers.
+  const recordedMethod=online!==cheque?(online?'Online':'Cheque'):'';
+  const cashMode=cash?(!bankAmount&&recordedMethod||'Cash'):'';
+  const bankMode=bankAmount?(recordedMethod||'Bank payment (unspecified)'):'';
+  const modes=[cashMode,bankMode].filter(Boolean);
+  payments.push({type,name,code:r.CODE,date:r.DATE,voucher:String(r.VNO??''),modes,note,cash,bankAmount,cashMode,bankMode,
+   amount:round(cash+bankAmount),adjustment:cash<0||bankAmount<0,
+   bank:names.get('B:'+r.BCODE)||r.BCODE||'',reference,bankDate:validDBFDate(r.CQDAT)?r.CQDAT:''});
+ }
+ return {payments,paymentWindow:source.paymentWindow};
+}
+function invoiceHistory(tables,from,to){
+ const result={receivables:null,payables:null};
+ const itemNames=new Map(tables['ITEM.DBF'].rows.map(row=>[row.CODE,row.NAME]));
+ for(const [section,headerFile,lineFile,party] of [
+  ['receivables','SAL1.DBF','SAL2.DBF','CCODE'],
+  ['payables','PUR1.DBF','PUR2.DBF','SCODE']
+ ]){
+  if(!tables[headerFile])continue;
+  const key=row=>JSON.stringify([row.IDATE,row[party],row.INO]);
+  const inWindow=row=>!row.CAN&&validDBFDate(row.IDATE)&&row.IDATE>=from&&row.IDATE<=to;
+  const items=new Map();
+  for(const row of tables[lineFile]?.rows||[]){
+   if(!inWindow(row))continue;
+   const id=key(row);
+   if(!items.has(id))items.set(id,[]);
+   items.get(id).push({name:itemNames.get(row.ICODE)||row.ICODE,code:row.ICODE,packs:num(row.FULL),pieces:num(row.PCS),
+    bonusPacks:num(row.BFULL),bonusPieces:num(row.BPCS),price:row.PRICE??null,discount:row.DISC??null,
+    net:row.NET??null,batch:row.BATCH||'',expiry:row.IEXPIRY||''});
+  }
+  result[section]=tables[headerFile].rows.filter(inWindow).map(row=>({
+   code:row[party],date:row.IDATE,voucher:String(row.INO??''),amount:num(row.AMOUNT),cash:num(row.CASH),
+   cheque:num(row.CQAMT),time:row.TIME||'',note:row.DETAIL||'',items:items.get(key(row))||[]
+  }));
+ }
+ return result;
 }
 function requireFields(tables,file,fields){const t=tables[file];if(!t)return;for(const f of fields)if(!t.fields.includes(f))throw Error(file+' is missing '+f+'. This backup uses a different POS format.')}
 export function makeReport(tables,filename='Backup.zip'){
@@ -107,5 +191,9 @@ export function makeReport(tables,filename='Backup.zip'){
  if(adjustments)warnings.push(adjustments+' stock records contain opening/return/adjustment fields. Their direction must be verified in the POS before relying on calculated stock.');
  if(!tables['PUR2.DBF']||!tables['SAL2.DBF'])warnings.push('Stock movement checks unavailable: purchase or sales item records missing.');
  const dates=[...get('SAL1.DBF'),...get('PUR1.DBF')].filter(r=>!r.CAN&&/^\d{8}$/.test(r.IDATE)).map(r=>r.IDATE).sort();
- return {schema:2,filename,asOf:dates.at(-1)||tables['MAST.DBF'].headerDate.replaceAll('-',''),importedAt:new Date().toISOString(),receivables,payables,stock,warnings,files:Object.entries(tables).map(([name,t])=>({name,records:t.rows.length,deleted:t.deleted})),summary:{receivable:sum(receivables,r=>Math.max(r.balance,0)),customerCredits:sum(receivables,r=>Math.max(-r.balance,0)),payable:sum(payables,r=>Math.max(r.balance,0)),supplierAdvances:sum(payables,r=>Math.max(-r.balance,0)),stockCost:sum(stock,r=>r.packs>0?r.value:0),stockTrade:sum(stock,r=>r.packs>0?r.tradeValue:0),inStock:stock.filter(r=>r.packs>0).length,negativeStock:stock.filter(r=>r.packs<0).length,stockMismatches:stock.filter(r=>r.movementDiff!==null&&r.movementDiff!==0).length}};
+ const payment=paymentHistory(tables,master);
+ const ledgerLatest=[dates.at(-1),payment.paymentWindow?.to].filter(validDBFDate).sort().at(-1)||'';
+ const ledgerWindow=ledgerLatest?{from:sixMonthsBefore(ledgerLatest),to:ledgerLatest}:null;
+ const ledgerInvoices=ledgerWindow?invoiceHistory(tables,ledgerWindow.from,ledgerWindow.to):{receivables:null,payables:null};
+ return {schema:2,...payment,ledgerWindow,ledgerInvoices,filename,asOf:dates.at(-1)||tables['MAST.DBF'].headerDate.replaceAll('-',''),importedAt:new Date().toISOString(),receivables,payables,stock,warnings,files:Object.entries(tables).map(([name,t])=>({name,records:t.recordCount??t.rows.length,deleted:t.deleted})),summary:{receivable:sum(receivables,r=>Math.max(r.balance,0)),customerCredits:sum(receivables,r=>Math.max(-r.balance,0)),payable:sum(payables,r=>Math.max(r.balance,0)),supplierAdvances:sum(payables,r=>Math.max(-r.balance,0)),stockCost:sum(stock,r=>r.packs>0?r.value:0),stockTrade:sum(stock,r=>r.packs>0?r.tradeValue:0),inStock:stock.filter(r=>r.packs>0).length,negativeStock:stock.filter(r=>r.packs<0).length,stockMismatches:stock.filter(r=>r.movementDiff!==null&&r.movementDiff!==0).length}};
 }
