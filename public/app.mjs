@@ -233,20 +233,44 @@ function setReport(next,source){report=next;if(accountActivity()&&paymentAccount
 async function importFile(file,shared=false){
  if(shared)setShareProgress(38,'Reading shared backup','Opening the ZIP file…');if(busy||!file)return;if(!/\.zip$/i.test(file.name)){notice('Choose the actual .ZIP backup file, not a Google Drive link.',true);return}if(file.size>150*1024*1024){notice('Please choose a ZIP smaller than 150 MB.',true);return}
  busy=true;$('clearButton').disabled=true;$('importButton').disabled=true;notice('Reading your backup…');
- let worker;try{worker=new Worker('/worker.mjs?v=2',{type:'module'});const buffer=await file.arrayBuffer();const next=await new Promise((resolve,reject)=>{let stages=0;worker.onmessage=({data})=>{if(data.progress){stages++;if(shared)setShareProgress(Math.min(93,42+stages*6),'Analysing backup',data.progress);notice(data.progress)}if(data.error)reject(Error(data.error));if(data.report)resolve(data.report)};worker.onerror=()=>reject(Error('The backup reader could not start. Reload the app and try again.'));worker.postMessage({buffer,filename:file.name},[buffer])});
+ let worker;try{worker=new Worker('/worker.mjs?v=3',{type:'module'});const buffer=await file.arrayBuffer();const next=await new Promise((resolve,reject)=>{let stages=0;worker.onmessage=({data})=>{if(data.progress){stages++;if(shared)setShareProgress(Math.min(93,42+stages*6),'Analysing backup',data.progress);notice(data.progress)}if(data.error)reject(Error(data.error));if(data.report)resolve(data.report)};worker.onerror=()=>reject(Error('The backup reader could not start. Reload the app and try again.'));worker.postMessage({buffer,filename:file.name},[buffer])});
   let saved=true;try{await saveReport(next);try{localStorage.removeItem('pos-business-cleared')}catch{};navigator.storage?.persist?.().catch(()=>{})}catch{saved=false}
   setReport(next,saved?'Latest import saved on this device.':'Loaded for this session only; device storage is unavailable.');notice(saved?'Backup imported. Reports have been refreshed.':'Reports are ready, but this browser could not save them. Keep the ZIP to import again.',!saved);
   if(shared){setShareProgress(100,'Backup added','Your backup reports are ready.');setTimeout(hideShareProgress,850)}
  }catch(e){if(shared){setShareProgress(0,'Could not add backup',e.message||'Please try sharing the ZIP file again.');$('shareProgressBar').classList.add('error')}noticeError(e)}finally{worker?.terminate();busy=false;$('clearButton').disabled=!report;$('importButton').disabled=false;$('fileInput').value=''}
 }
+function invoiceQuantity(packs,pieces){
+ return [[packs,'pack'],[pieces,'piece']].filter(([value])=>value).map(([value,label])=>
+  `${fmt(value,0)} ${label}${Math.abs(value)===1?'':'s'}`
+ ).join(' + ');
+}
+function invoiceItemHTML(item){
+ const bonus=invoiceQuantity(item.bonusPacks,item.bonusPieces);
+ const fields=[
+  ['Quantity',invoiceQuantity(item.packs,item.pieces)||'0'],
+  ['Bonus',bonus],['Rate',item.price!=null?money(item.price):''],
+  ['Discount',Number(item.discount)?fmt(item.discount)+'%':''],
+  ['Batch',item.batch],['Expiry',item.expiry&&(/^\d{8}$/.test(item.expiry)?date(item.expiry):item.expiry)]
+ ].filter(([,value])=>value);
+ return `<article class="invoice-item"><div class="invoice-item-title">
+  <h3>${esc(item.name)}${item.code?`<small>Item ${esc(item.code)}</small>`:''}</h3>
+  ${item.net!=null?`<span><small>Line net</small><strong>${money(item.net)}</strong></span>`:''}
+ </div><dl>${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl></article>`;
+}
 function showLedgerInvoice(row){
- const amount=`<p>${esc(date(row.date))} · ${money(row.amount)}</p>`;
- const cash=row.cash?`<p>Cash on bill: ${money(row.cash)}</p>`:'';
- const bank=row.cheque?`<p>Bank amount on bill: ${money(row.cheque)}</p>`:'';
+ const fields=[
+  [paymentParty()==='supplier'?'Supplier':'Customer',paymentAccount?.name||row.code],
+  ['Invoice date',date(row.date)+(row.time?' · '+row.time:'')],
+  ['Invoice total',money(row.amount)],
+  ['Cash on bill',row.cash?money(row.cash):''],['Bank amount on bill',row.cheque?money(row.cheque):''],
+ ].filter(([,value])=>value);
+ const header=`<dl class="payment-detail-grid">${fields.map(([label,value])=>`<div><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join('')}</dl>`;
  const note=row.note?`<p>${esc(row.note)}</p>`:'';
- const lines=row.items.map(item=>`<tr><td>${esc(item.name)}</td><td>${fmt(item.packs,0)}</td><td>${fmt(item.pieces,0)}</td><td>${fmt(item.bonusPacks,0)}</td><td>${fmt(item.bonusPieces,0)}</td></tr>`).join('');
+ const items=row.items.map(invoiceItemHTML).join('');
+ const refresh=row.items.length&&!Object.hasOwn(row.items[0],'net')?'<p>Reimport the original ZIP to load rates, discounts and line amounts.</p>':'';
  $('detailTitle').textContent=ledgerEntryName(row)+' '+row.voucher;
- $('detailBody').innerHTML=amount+cash+bank+note+(lines?`<div class="table-wrap"><table><thead><tr><th>Item</th><th>Packs</th><th>Pieces</th><th>Bonus packs</th><th>Bonus pieces</th></tr></thead><tbody>${lines}</tbody></table></div>`:'<p>No item lines recorded in this backup.</p>');
+ $('detailBody').innerHTML=header+note+(items?`<h3>Invoice items (${row.items.length})</h3>${refresh}<div class="invoice-items">${items}</div>`:'<p>No item lines recorded in this backup.</p>');
+ $('detailBody').scrollTop=0;
  $('detailDialog').showModal();
 }
 function showPaymentDetails(row,selectedMode=false){
