@@ -1,4 +1,4 @@
-const SHELL='pos-business-shell-v23';const ASSETS=['/','/index.html','/app.mjs?v=24','/parser.mjs?v=2','/worker.mjs?v=2','/storage.mjs','/style.css?v=22','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
+const SHELL='pos-business-shell-v24';const ASSETS=['/','/index.html','/app.mjs?v=25','/parser.mjs?v=3','/worker.mjs?v=3','/storage.mjs','/style.css?v=23','/manifest.webmanifest','/icon-192.png','/icon-512.png'];
 self.addEventListener('install',event=>{event.waitUntil((async()=>{const cache=await caches.open(SHELL);await cache.addAll(ASSETS);await self.skipWaiting()})())});
 self.addEventListener('activate',event=>event.waitUntil((async()=>{for(const key of await caches.keys())if(key.startsWith('pos-business-shell-')&&key!==SHELL)await caches.delete(key);await self.clients.claim()})()));
 self.addEventListener('fetch',event=>{const url=new URL(event.request.url);if(url.origin!==self.location.origin)return;
