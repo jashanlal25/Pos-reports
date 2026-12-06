@@ -110,6 +110,31 @@ function paymentHistory(tables,master){
  }
  return {payments,paymentWindow:source.paymentWindow};
 }
+function invoiceHistory(tables,from,to){
+ const result={receivables:null,payables:null};
+ const itemNames=new Map(tables['ITEM.DBF'].rows.map(row=>[row.CODE,row.NAME]));
+ for(const [section,headerFile,lineFile,party] of [
+  ['receivables','SAL1.DBF','SAL2.DBF','CCODE'],
+  ['payables','PUR1.DBF','PUR2.DBF','SCODE']
+ ]){
+  if(!tables[headerFile])continue;
+  const key=row=>JSON.stringify([row.IDATE,row[party],row.INO]);
+  const inWindow=row=>!row.CAN&&validDBFDate(row.IDATE)&&row.IDATE>=from&&row.IDATE<=to;
+  const items=new Map();
+  for(const row of tables[lineFile]?.rows||[]){
+   if(!inWindow(row))continue;
+   const id=key(row);
+   if(!items.has(id))items.set(id,[]);
+   items.get(id).push({name:itemNames.get(row.ICODE)||row.ICODE,packs:num(row.FULL),pieces:num(row.PCS),
+    bonusPacks:num(row.BFULL),bonusPieces:num(row.BPCS)});
+  }
+  result[section]=tables[headerFile].rows.filter(inWindow).map(row=>({
+   code:row[party],date:row.IDATE,voucher:String(row.INO??''),amount:num(row.AMOUNT),cash:num(row.CASH),
+   cheque:num(row.CQAMT),note:row.DETAIL||'',items:items.get(key(row))||[]
+  }));
+ }
+ return result;
+}
 function requireFields(tables,file,fields){const t=tables[file];if(!t)return;for(const f of fields)if(!t.fields.includes(f))throw Error(file+' is missing '+f+'. This backup uses a different POS format.')}
 export function makeReport(tables,filename='Backup.zip'){
  requireFields(tables,'MAST.DBF',['MODE','CODE','NAME','TDBAL']);requireFields(tables,'ITEM.DBF',['CODE','NAME','PKQTY','AVERAGE','TRP1','LDISC']);requireFields(tables,'OPSRB.DBF',['CODE','OQTY','PQTY','SQTY','RQTY','IN','OUT']);
@@ -165,5 +190,9 @@ export function makeReport(tables,filename='Backup.zip'){
  if(adjustments)warnings.push(adjustments+' stock records contain opening/return/adjustment fields. Their direction must be verified in the POS before relying on calculated stock.');
  if(!tables['PUR2.DBF']||!tables['SAL2.DBF'])warnings.push('Stock movement checks unavailable: purchase or sales item records missing.');
  const dates=[...get('SAL1.DBF'),...get('PUR1.DBF')].filter(r=>!r.CAN&&/^\d{8}$/.test(r.IDATE)).map(r=>r.IDATE).sort();
- return {schema:2,...paymentHistory(tables,master),filename,asOf:dates.at(-1)||tables['MAST.DBF'].headerDate.replaceAll('-',''),importedAt:new Date().toISOString(),receivables,payables,stock,warnings,files:Object.entries(tables).map(([name,t])=>({name,records:t.recordCount??t.rows.length,deleted:t.deleted})),summary:{receivable:sum(receivables,r=>Math.max(r.balance,0)),customerCredits:sum(receivables,r=>Math.max(-r.balance,0)),payable:sum(payables,r=>Math.max(r.balance,0)),supplierAdvances:sum(payables,r=>Math.max(-r.balance,0)),stockCost:sum(stock,r=>r.packs>0?r.value:0),stockTrade:sum(stock,r=>r.packs>0?r.tradeValue:0),inStock:stock.filter(r=>r.packs>0).length,negativeStock:stock.filter(r=>r.packs<0).length,stockMismatches:stock.filter(r=>r.movementDiff!==null&&r.movementDiff!==0).length}};
+ const payment=paymentHistory(tables,master);
+ const ledgerLatest=[dates.at(-1),payment.paymentWindow?.to].filter(validDBFDate).sort().at(-1)||'';
+ const ledgerWindow=ledgerLatest?{from:sixMonthsBefore(ledgerLatest),to:ledgerLatest}:null;
+ const ledgerInvoices=ledgerWindow?invoiceHistory(tables,ledgerWindow.from,ledgerWindow.to):{receivables:null,payables:null};
+ return {schema:2,...payment,ledgerWindow,ledgerInvoices,filename,asOf:dates.at(-1)||tables['MAST.DBF'].headerDate.replaceAll('-',''),importedAt:new Date().toISOString(),receivables,payables,stock,warnings,files:Object.entries(tables).map(([name,t])=>({name,records:t.recordCount??t.rows.length,deleted:t.deleted})),summary:{receivable:sum(receivables,r=>Math.max(r.balance,0)),customerCredits:sum(receivables,r=>Math.max(-r.balance,0)),payable:sum(payables,r=>Math.max(r.balance,0)),supplierAdvances:sum(payables,r=>Math.max(-r.balance,0)),stockCost:sum(stock,r=>r.packs>0?r.value:0),stockTrade:sum(stock,r=>r.packs>0?r.tradeValue:0),inStock:stock.filter(r=>r.packs>0).length,negativeStock:stock.filter(r=>r.packs<0).length,stockMismatches:stock.filter(r=>r.movementDiff!==null&&r.movementDiff!==0).length}};
 }
