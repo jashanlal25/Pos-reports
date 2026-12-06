@@ -31,7 +31,34 @@ function setShareProgress(percent,title,message){
 function hideShareProgress(){const panel=$('shareProgress');if(panel)panel.hidden=true}
 function notice(text,error=false){$('notice').textContent=text;$('notice').className=error?'error':'';$('notice').hidden=!text}
 function noticeError(e){notice(e.message||String(e),true)}
+function customerReceipts(){
+ return tab==='payments'&&paymentSection==='receivables';
+}
+function matchingReceiptCustomers(){
+ const query=$('receiptCustomerSearch').value.trim().toLowerCase();
+ if(!query)return [];
+ const terms=query.split(/\s+/);
+ const list=(report?.receivables||[]).filter(account=>{
+  const searchText=(account.name+' '+account.code).toLowerCase();
+  return terms.every(term=>searchText.includes(term));
+ });
+ const exact=list.filter(account=>account.code.toLowerCase()===query||account.name.toLowerCase()===query);
+ return exact.length?exact:list;
+}
+function renderReceiptCustomerPicker(){
+ const panel=$('receiptCustomerMatches');
+ if(paymentAccount){
+  panel.innerHTML=`<p><strong>${esc(paymentAccount.name)}</strong> · ${esc(paymentAccount.code)}</p><button type="button" data-change-customer>Change customer</button>`;
+  return;
+ }
+ const matches=matchingReceiptCustomers();
+ const visible=matches.slice(0,12);
+ panel.innerHTML=visible.map(account=>`<button type="button" data-receipt-customer="${esc(account.code)}"><strong>${esc(account.name)}</strong> <small>${esc(account.code)}</small></button>`).join('');
+ if(matches.length>visible.length)panel.innerHTML+='<p>Type more of the name to narrow the list.</p>';
+ else if(!matches.length&&$('receiptCustomerSearch').value.trim())panel.innerHTML='<p>No matching customers.</p>';
+}
 function paymentScope(){
+ if(customerReceipts()&&!paymentAccount)return [];
  return (report?.payments||[]).filter(row=>row.type===(paymentSection==='payables'?'supplier':'customer')&&(!paymentAccount||row.code===paymentAccount.code));
 }
 function filteredRows(){if(!report)return [];const q=$('search').value.trim().toLowerCase(),f=$('filter').value,company=$('company').value,min=Number($('minimum').value)||0,field=$('sort').value,dir=$('order').value==='asc'?1:-1;
@@ -95,6 +122,14 @@ function render(){
  $('accountHistory').hidden=section==='stock';
  $('accountHistory').textContent=tab==='payments'?'Back to '+labels[section].toLowerCase():'View '+historyTitle.toLowerCase();
  const paymentView=tab==='payments';
+ const selectingCustomer=customerReceipts()&&!paymentAccount;
+ $('receiptCustomerPicker').hidden=!customerReceipts()||!report;
+ $('receiptCustomerSearch').closest('label').hidden=Boolean(paymentAccount);
+ $('reportFilters').hidden=selectingCustomer&&Boolean(report);
+ $('paymentActions').hidden=!paymentView||selectingCustomer;
+ $('reportSearch').hidden=selectingCustomer;
+ $('reportResults').hidden=selectingCustomer;
+ if(customerReceipts())renderReceiptCustomerPicker();
  $('tableWrap').classList.toggle('payment-table',paymentView);
  $('newestPayments').setAttribute('aria-pressed',String($('sort').value==='date'&&$('order').value==='desc'));
  $('oldestPayments').setAttribute('aria-pressed',String($('sort').value==='date'&&$('order').value==='asc'));
@@ -106,7 +141,7 @@ function render(){
  if(payments){
   const total=filtered.reduce((sum,row)=>sum+paymentAmount(row),0);
   $('filteredTotal').textContent=(paymentAccount?paymentAccount.name+' · ':'')+'Net '+historyTitle.toLowerCase()+': '+money(total);
-  $('reportNote').textContent=paymentWindow?.to?`Six-month window: ${date(paymentWindow.from)} to ${date(paymentWindow.to)}. Payment modes reflect the voucher details. Negative entries reduce the total.`:'';
+  $('reportNote').textContent=!selectingCustomer&&paymentWindow?.to?`Six-month window: ${date(paymentWindow.from)} to ${date(paymentWindow.to)}. Payment modes reflect the voucher details. Negative entries reduce the total.`:'';
  }else{
   const total=filtered.reduce((a,r)=>a+(tab==='stock'?r.value||0:r.balance),0);
   $('filteredTotal').textContent=`Filtered ${tab==='stock'?'cost value':'stored balance'}: ${money(total)}`;
@@ -114,7 +149,8 @@ function render(){
  }
  $('empty').hidden=filtered.length>0;$('tableWrap').hidden=!filtered.length;$('pagination').hidden=!filtered.length;
  if(!filtered.length){
-  if(payments&&!Object.hasOwn(report,'payments'))$('empty').innerHTML='<h3>Import your backup again</h3><p>Reimport the original ZIP to add payment history to the saved reports.</p>';
+  if(selectingCustomer)$('empty').innerHTML='<h3>Choose a customer</h3><p>Search by name or account code to see their receipts.</p>';
+  else if(payments&&!Object.hasOwn(report,'payments'))$('empty').innerHTML='<h3>Import your backup again</h3><p>Reimport the original ZIP to add payment history to the saved reports.</p>';
   else if(payments&&!paymentWindow)$('empty').innerHTML='<h3>Payment history unavailable</h3><p>This backup does not include the payment and receipt register.</p>';
   else $('empty').innerHTML='<h3>No matching records</h3><p>Try another search or change the filters.</p>';
  }
@@ -130,18 +166,17 @@ function resetPaymentDates(){
   input.value=key==='from'?input.min:input.max;
  }
 }
-function changeTab(next){if(!Object.keys(labels).includes(next))throw Error('Unknown report');tab=next;if(next!=='payments')paymentAccount=null;page=1;$('search').value='';$('alphabet').value='';$('minimum').value='';$('company').value='';$('companyLabel').hidden=tab!=='stock';const payments=tab==='payments';
+function changeTab(next){if(!Object.keys(labels).includes(next))throw Error('Unknown report');tab=next;if(next!=='payments')paymentAccount=null;page=1;$('search').value='';$('receiptCustomerSearch').value='';$('alphabet').value='';$('minimum').value='';$('company').value='';$('companyLabel').hidden=tab!=='stock';const payments=tab==='payments';
  $('minimumLabel').hidden=tab==='stock'||payments;
  $('filterLabel').hidden=payments;
  $('alphabetLabel').hidden=payments;
  $('alphabetActions').hidden=payments;
- $('paymentActions').hidden=!payments;
  for(const id of ['paymentMode','paymentFrom','paymentTo'])$(id+'Label').hidden=!payments;
  $('paymentMode').value='';resetPaymentDates();
- $('search').placeholder=payments?'Party, code, voucher or description':tab==='stock'?'Medicine name, code or company':`${tab==='payables'?'Supplier':'Customer'} name, code or phone`;
+ $('search').placeholder=payments?(customerReceipts()?'Voucher, bank reference or description':'Party, code, voucher or description'):tab==='stock'?'Medicine name, code or company':`${tab==='payables'?'Supplier':'Customer'} name, code or phone`;
  $('filter').innerHTML=tab==='stock'?'<option value="positive">In stock only</option><option value="all">All items</option><option value="zero">Out of stock</option><option value="negative">Negative stock</option><option value="review">Needs review</option>':'<option value="positive">Outstanding only</option><option value="all">All accounts</option><option value="negative">'+(tab==='payables'?'Advances only':'Credits only')+'</option><option value="zero">Zero balances</option><option value="review">Needs review</option>';
  $('sort').innerHTML=payments?'<option value="date">Payment date</option><option value="name">Party name</option><option value="amount">Amount</option>':tab==='stock'?'<option value="value">Cost value</option><option value="packs">Quantity (packs)</option><option value="name">Item name (alphabetical)</option><option value="company">Company</option><option value="trade">Trade price</option><option value="discount">Stored discount</option>':'<option value="balance">Balance amount</option><option value="name">Name (alphabetical)</option><option value="code">Account code</option><option value="lastDate">Last invoice date</option>';$('order').value='desc';updateOrderLabels();render();}
-function setReport(next,source){report=next;page=1;resetPaymentDates();const s=report.summary;
+function setReport(next,source){report=next;if(customerReceipts()&&paymentAccount)paymentAccount=report.receivables.find(account=>account.code===paymentAccount.code)||null;page=1;resetPaymentDates();const s=report.summary;
  renderBalances();
  $('backupMeta').textContent=`${report.filename} · Latest transaction ${date(report.asOf)}`;
  $('company').innerHTML='<option value="">All companies</option>'+[...new Set(report.stock.map(r=>r.company))].sort().map(c=>`<option value="${esc(c)}">${esc(c)}</option>`).join('');
@@ -213,6 +248,7 @@ $('accountHistory').onclick=()=>{
  paymentSection=tab;
  paymentAccount=null;
  changeTab('payments');
+ if(customerReceipts()&&report)$('receiptCustomerSearch').focus();
 };
 $('detailBody').onclick=event=>{
  const button=event.target.closest('[data-account-history]');
@@ -224,6 +260,35 @@ $('detailBody').onclick=event=>{
  $('detailDialog').close();
  changeTab('payments');
  $('reportTitle').focus();
+};
+function selectReceiptCustomer(account){
+ if(!account)return;
+ paymentAccount=account;
+ $('search').value='';
+ page=1;
+ render();
+ $('reportTitle').focus({preventScroll:true});
+}
+$('receiptCustomerSearch').addEventListener('input',renderReceiptCustomerPicker);
+$('receiptCustomerPicker').onsubmit=event=>{
+ event.preventDefault();
+ const matches=matchingReceiptCustomers();
+ if(matches.length===1)selectReceiptCustomer(matches[0]);
+ else if(matches.length>1)$('receiptCustomerMatches').querySelector('button')?.focus();
+};
+$('receiptCustomerMatches').onclick=event=>{
+ const choice=event.target.closest('[data-receipt-customer]');
+ if(choice){
+  selectReceiptCustomer(report.receivables.find(account=>account.code===choice.dataset.receiptCustomer));
+  return;
+ }
+ if(!event.target.closest('[data-change-customer]'))return;
+ paymentAccount=null;
+ $('receiptCustomerSearch').value='';
+ $('search').value='';
+ page=1;
+ render();
+ $('receiptCustomerSearch').focus();
 };
 $('reportSearch').onsubmit=event=>{
  event.preventDefault();
