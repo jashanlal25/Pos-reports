@@ -125,12 +125,13 @@ function invoiceHistory(tables,from,to){
    if(!inWindow(row))continue;
    const id=key(row);
    if(!items.has(id))items.set(id,[]);
-   items.get(id).push({name:itemNames.get(row.ICODE)||row.ICODE,packs:num(row.FULL),pieces:num(row.PCS),
-    bonusPacks:num(row.BFULL),bonusPieces:num(row.BPCS)});
+   items.get(id).push({name:itemNames.get(row.ICODE)||row.ICODE,code:row.ICODE,packs:num(row.FULL),pieces:num(row.PCS),
+    bonusPacks:num(row.BFULL),bonusPieces:num(row.BPCS),price:row.PRICE??null,discount:row.DISC??null,
+    net:row.NET??null,batch:row.BATCH||'',expiry:row.IEXPIRY||''});
   }
   result[section]=tables[headerFile].rows.filter(inWindow).map(row=>({
    code:row[party],date:row.IDATE,voucher:String(row.INO??''),amount:num(row.AMOUNT),cash:num(row.CASH),
-   cheque:num(row.CQAMT),note:row.DETAIL||'',items:items.get(key(row))||[]
+   cheque:num(row.CQAMT),time:row.TIME||'',note:row.DETAIL||'',items:items.get(key(row))||[]
   }));
  }
  return result;
