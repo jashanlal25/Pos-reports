@@ -2,7 +2,7 @@ import {getSaved,saveReport,clearSaved} from './storage.mjs';
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=(v,dp=2)=>v===null||v===undefined?'—':Number(v).toLocaleString('en-PK',{minimumFractionDigits:dp,maximumFractionDigits:dp});
 const money=v=>'Rs '+fmt(v),date=v=>/^\d{8}$/.test(v)?new Date(`${v.slice(0,4)}-${v.slice(4,6)}-${v.slice(6,8)}T12:00:00`).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'}):'Not recorded';
-let report=null,tab='receivables',page=1,filtered=[],busy=false,installPrompt=null,balancesVisible=false;const perPage=30;
+let report=null,tab=null,page=1,filtered=[],busy=false,installPrompt=null,balancesVisible=false;const perPage=30;
 let recentPayments=[];
 const paletteColors={classic:'#122b40',emerald:'#0c5e59',indigo:'#37376e',ocean:'#075b78',copper:'#7a4526'};
 function applyAppearance(palette,mode){const chosenPalette=Object.hasOwn(paletteColors,palette)?palette:'classic',chosenMode=mode==='night'?'night':'day';document.documentElement.dataset.theme=chosenPalette;document.documentElement.dataset.mode=chosenMode;document.querySelector('meta[name="theme-color"]')?.setAttribute('content',chosenMode==='night'?'#101b2a':paletteColors[chosenPalette]);document.querySelectorAll('[data-theme-choice]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.themeChoice===chosenPalette)));document.querySelectorAll('[data-mode-choice]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.modeChoice===chosenMode)));try{localStorage.setItem('pos-reports-palette',chosenPalette);localStorage.setItem('pos-reports-mode',chosenMode)}catch{}}
@@ -85,8 +85,14 @@ function cells(r,interactive=true,index=0){if(tab==='payments')return paymentCel
 }
 function tableHTML(rows,interactive=true){const c=columns();return `<thead><tr>${c.map((h,i)=>`<th class="${isNumberColumn(i)?'number':''}">${h}</th>`).join('')}</tr></thead><tbody>${rows.map((r,index)=>`<tr>${cells(r,interactive,index).map((v,i)=>`<td class="${isNumberColumn(i)?'number':''}">${v}</td>`).join('')}</tr>`).join('')}</tbody>`}
 function render(){
+ $('reportPanel').hidden=tab===null;
+ document.querySelectorAll('[data-tab]').forEach(button=>{
+  const active=button.dataset.tab===tab;
+  button.classList.toggle('active',active);
+  button.setAttribute('aria-pressed',String(active));
+ });
+ if(tab===null)return;
  $('reportTitle').textContent=labels[tab];$('reportEyebrow').textContent=tab==='payments'?'TRANSACTIONS':tab==='stock'?'INVENTORY':tab==='payables'?'SUPPLIER ACCOUNTS':'CUSTOMER ACCOUNTS';
- document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('active',b.dataset.tab===tab);b.setAttribute('aria-pressed',String(b.dataset.tab===tab))});
  const paymentView=tab==='payments';
  $('tableWrap').classList.toggle('payment-table',paymentView);
  $('newestPayments').setAttribute('aria-pressed',String($('sort').value==='date'&&$('order').value==='desc'));
@@ -150,7 +156,7 @@ function setReport(next,source){report=next;page=1;resetPaymentDates();const s=r
 async function importFile(file,shared=false){
  if(shared)setShareProgress(38,'Reading shared backup','Opening the ZIP file…');if(busy||!file)return;if(!/\.zip$/i.test(file.name)){notice('Choose the actual .ZIP backup file, not a Google Drive link.',true);return}if(file.size>150*1024*1024){notice('Please choose a ZIP smaller than 150 MB.',true);return}
  busy=true;$('clearButton').disabled=true;$('importButton').disabled=true;notice('Reading your backup…');
- let worker;try{worker=new Worker('/worker.mjs',{type:'module'});const buffer=await file.arrayBuffer();const next=await new Promise((resolve,reject)=>{let stages=0;worker.onmessage=({data})=>{if(data.progress){stages++;if(shared)setShareProgress(Math.min(93,42+stages*6),'Analysing backup',data.progress);else notice(data.progress)}if(data.error)reject(Error(data.error));if(data.report)resolve(data.report)};worker.onerror=()=>reject(Error('The backup reader could not start. Reload the app and try again.'));worker.postMessage({buffer,filename:file.name},[buffer])});
+ let worker;try{worker=new Worker('/worker.mjs',{type:'module'});const buffer=await file.arrayBuffer();const next=await new Promise((resolve,reject)=>{let stages=0;worker.onmessage=({data})=>{if(data.progress){stages++;if(shared)setShareProgress(Math.min(93,42+stages*6),'Analysing backup',data.progress);notice(data.progress)}if(data.error)reject(Error(data.error));if(data.report)resolve(data.report)};worker.onerror=()=>reject(Error('The backup reader could not start. Reload the app and try again.'));worker.postMessage({buffer,filename:file.name},[buffer])});
   let saved=true;try{await saveReport(next);try{localStorage.removeItem('pos-business-cleared')}catch{};navigator.storage?.persist?.().catch(()=>{})}catch{saved=false}
   setReport(next,saved?'Latest import saved on this device.':'Loaded for this session only; device storage is unavailable.');notice(saved?'Backup imported. Reports have been refreshed.':'Reports are ready, but this browser could not save them. Keep the ZIP to import again.',!saved);
   if(shared){setShareProgress(100,'Backup added','Your backup reports are ready.');setTimeout(hideShareProgress,850)}
@@ -196,7 +202,14 @@ $('importButton').onclick=()=>$('fileInput').click();$('fileInput').onchange=e=>
   $('reportPanel').scrollIntoView({block:'start'});
   $('reportTitle').focus({preventScroll:true});
  }
-});$('dashboardRecent').onclick=event=>{
+});
+$('closeReport').onclick=()=>{
+ const shortcut=document.querySelector(`[data-report-shortcut][data-tab="${tab}"]`);
+ tab=null;
+ render();
+ shortcut?.focus();
+};
+$('dashboardRecent').onclick=event=>{
  const button=event.target.closest('[data-recent-payment]');
  if(button)showPaymentDetails(recentPayments[Number(button.dataset.recentPayment)]);
 };for(const id of ['search','filter','sort','order','company','minimum','alphabet','paymentDirection','paymentMode','paymentFrom','paymentTo'])$(id).addEventListener(id==='search'||id==='minimum'?'input':'change',()=>{page=1;render()});$('prev').onclick=()=>{page--;render()};$('next').onclick=()=>{page++;render()};$('tableBody').onclick=e=>{
