@@ -106,16 +106,16 @@ button.clear-data{color:#a33530;border-color:#dbaaa5;background:#fff6f5;min-heig
 #reportResults{scroll-margin-top:85px}
 #detailBody [data-account-history]{margin:12px 0}
 
-.receipt-customer-picker .filters{padding-bottom:8px}
-#receiptCustomerMatches{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 24px 12px}
-#receiptCustomerMatches p{margin:0}
-#receiptCustomerMatches button{text-align:left;overflow-wrap:anywhere}
-#receiptCustomerMatches small{display:block;font-weight:400}
+.payment-account-picker .filters{padding-bottom:8px}
+#paymentAccountMatches{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 24px 12px}
+#paymentAccountMatches p{margin:0}
+#paymentAccountMatches button{text-align:left;overflow-wrap:anywhere}
+#paymentAccountMatches small{display:block;font-weight:400}
 #detailDialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;overflow:hidden;max-height:88dvh}
 #detailDialog #detailBody{min-height:0;overflow:auto}
 .detail-footer{display:flex;justify-content:flex-end;padding-top:12px;margin-top:10px;border-top:1px solid #8499a65c}
 .detail-footer button{min-height:42px}
 @media(max-width:640px){
- #receiptCustomerMatches{padding-inline:15px}
+ #paymentAccountMatches{padding-inline:15px}
  .detail-footer button{width:100%}
 }
